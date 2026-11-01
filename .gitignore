@@ -22,6 +22,11 @@ clips/
 logs/
 *.log
 
+# 模型权重（首次运行自动下载，不入库）
+*.pt
+*.onnx
+*.tflite
+
 # 系统
 .DS_Store
 Thumbs.db

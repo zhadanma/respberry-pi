@@ -25,6 +25,12 @@ DEFAULTS: dict[str, str] = {
     "HTTP_TIMEOUT_SECONDS": "5",
     "AUDIO_SAMPLE_RATE": "16000",
     "AUDIO_DEVICE": "",
+    "VISION_ENABLED": "true",
+    "POSE_MODEL_PATH": "models/yolo11n-pose.pt",
+    "POSE_IMGSZ": "640",
+    "POSE_PERSON_CONF": "0.35",
+    "DETECT_FPS": "5",
+    "POSE_HEARTBEAT_SECONDS": "2",
 }
 
 
@@ -65,6 +71,16 @@ class Settings:
     http_timeout_seconds: float
     audio_sample_rate: int
     audio_device: int | None
+    vision_enabled: bool
+    vision_model_path: str
+    vision_imgsz: int
+    vision_person_conf: float
+    detect_fps: float
+    pose_heartbeat_seconds: float
+
+
+def _as_bool(value: str) -> bool:
+    return value.strip().lower() in ("1", "true", "yes", "on")
 
 
 def load_settings() -> Settings:
@@ -74,6 +90,9 @@ def load_settings() -> Settings:
         return os.environ.get(key, file_values.get(key, DEFAULTS[key])).strip()
 
     device = get("AUDIO_DEVICE")
+    model_path = Path(get("POSE_MODEL_PATH"))
+    if not model_path.is_absolute():
+        model_path = MONITOR_DIR / model_path
     return Settings(
         device_id=get("DEVICE_ID"),
         pc_base_url=get("PC_BASE_URL").rstrip("/"),
@@ -90,4 +109,10 @@ def load_settings() -> Settings:
         http_timeout_seconds=max(1.0, float(get("HTTP_TIMEOUT_SECONDS"))),
         audio_sample_rate=int(get("AUDIO_SAMPLE_RATE")),
         audio_device=int(device) if device else None,
+        vision_enabled=_as_bool(get("VISION_ENABLED")),
+        vision_model_path=str(model_path),
+        vision_imgsz=min(1280, max(160, int(get("POSE_IMGSZ")))),
+        vision_person_conf=min(1.0, max(0.0, float(get("POSE_PERSON_CONF")))),
+        detect_fps=min(30.0, max(0.5, float(get("DETECT_FPS")))),
+        pose_heartbeat_seconds=max(0.5, float(get("POSE_HEARTBEAT_SECONDS"))),
     )

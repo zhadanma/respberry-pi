@@ -1,7 +1,4 @@
-"""主调度：串联采集、推流、上报与配置轮询。
-
-阶段一使用假数据：按周期上报「系统运行正常」，不接入任何模型。
-"""
+"""主调度：串联采集、推流、视觉检测、上报与配置轮询。"""
 
 from __future__ import annotations
 
@@ -11,11 +8,13 @@ import time
 from datetime import datetime
 
 import cv2
+import numpy as np
 
 from .capture import create_camera
 from .comm import PcClient
 from .config import ConfigManager, Settings
 from .stream import FrameHub, create_app, start_server
+from .vision import VisionFrameResult, VisionPipeline
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +31,25 @@ class MonitorApp:
             timeout=settings.http_timeout_seconds,
         )
         self.camera = create_camera(settings)
+        self.vision = self._create_vision()
+        self._latest_frame: np.ndarray | None = None
+        self._latest_frame_at = 0.0
+        self._frame_lock = threading.Lock()
+        self._vision_failures = 0
+        self._last_vision_log = 0.0
+        self._last_posture: str | None = None
         self._stop = threading.Event()
         self._workers: list[threading.Thread] = []
+
+    def _create_vision(self) -> VisionPipeline | None:
+        if not self.settings.vision_enabled:
+            logger.info("视觉检测未启用（VISION_ENABLED=false）")
+            return None
+        try:
+            return VisionPipeline.from_settings(self.settings)
+        except Exception as exc:
+            logger.error("视觉检测初始化失败，将以纯推流模式运行：%s", exc)
+            return None
 
     def run(self) -> None:
         if self.settings.api_token == "change-me":
@@ -49,6 +65,8 @@ class MonitorApp:
         self._spawn(self._config_loop, "config-poller")
         self._spawn(self._report_loop, "reporter")
         self._spawn(server.serve_forever, "mjpeg-server")
+        if self.vision is not None:
+            self._spawn(self._vision_loop, "vision")
 
         try:
             self._frame_loop()
@@ -77,6 +95,9 @@ class MonitorApp:
                 logger.warning("取帧失败，0.5 秒后重试")
                 self._stop.wait(0.5)
                 continue
+            with self._frame_lock:
+                self._latest_frame = frame
+                self._latest_frame_at = time.monotonic()
             ok, buffer = cv2.imencode(".jpg", frame, encode_params)
             if ok:
                 self.hub.publish(buffer.tobytes())
@@ -90,13 +111,69 @@ class MonitorApp:
                 frames = 0
                 last_log = now
 
+    def _vision_loop(self) -> None:
+        interval = 1.0 / self.settings.detect_fps
+        while not self._stop.is_set():
+            started = time.monotonic()
+            with self._frame_lock:
+                frame = self._latest_frame
+                frame_at = self._latest_frame_at
+            if frame is None or started - frame_at > 2.0:
+                # 摄像头断流时不要用陈旧帧继续累计静止时间
+                self.vision.reset()
+            else:
+                try:
+                    result = self.vision.process(
+                        frame,
+                        now=started,
+                        now_local=datetime.now(),
+                        config=self.config.snapshot(),
+                    )
+                except Exception as exc:  # 单帧异常不能拖垮整个监控端
+                    if self._vision_failures == 0 or self._vision_failures % 50 == 0:
+                        logger.exception("视觉检测异常（继续运行）：%s", exc)
+                    self._vision_failures += 1
+                else:
+                    if self._vision_failures:
+                        logger.info("视觉检测已恢复（此前连续异常 %s 次）", self._vision_failures)
+                        self._vision_failures = 0
+                    self._handle_vision(result)
+            self._stop.wait(max(0.0, interval - (time.monotonic() - started)))
+
+    def _handle_vision(self, result: VisionFrameResult) -> None:
+        for event in result.events:
+            logger.warning("检测到异常：%s（置信度 %.2f）", event.message, event.confidence)
+            if self.client.send_alert(event.alert_type, event.confidence, event.message):
+                logger.info("警报已上报 PC：type=%s", event.alert_type)
+            else:
+                logger.error("警报上报失败：type=%s", event.alert_type)
+
+        if result.posture != self._last_posture:
+            logger.info(
+                "姿态变化：%s（人物=%s）",
+                result.posture,
+                "有" if result.person is not None else "无",
+            )
+            self._last_posture = result.posture
+
+        now = time.monotonic()
+        if result.ran_pose and now - self._last_vision_log >= 60:
+            logger.info(
+                "视觉状态：人物=%s 姿态=%s 静止=%.0f 秒 睡眠时段=%s",
+                "有" if result.person is not None else "无",
+                result.posture,
+                result.inactive_seconds,
+                "是" if result.sleeping else "否",
+            )
+            self._last_vision_log = now
+
     def _report_loop(self) -> None:
         last_sent = 0.0
         while not self._stop.is_set():
             interval = self.config.snapshot().report_interval_seconds
             now = time.monotonic()
             if now - last_sent >= interval:
-                if self.client.send_report("normal", "系统运行正常（阶段一假数据）"):
+                if self.client.send_report("normal", "系统运行正常"):
                     logger.info("状态报告已上报（周期 %ss）", interval)
                 last_sent = now
             self._stop.wait(0.5)
@@ -118,6 +195,8 @@ class MonitorApp:
         self.hub.close()
         server.shutdown()
         self.camera.close()
+        if self.vision is not None:
+            self.vision.close()
         self.client.close()
         for thread in self._workers:
             thread.join(timeout=2.0)

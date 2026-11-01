@@ -45,6 +45,43 @@ python monitor/run.py
 python monitor/run.py --send-alert
 ```
 
+#### 视觉检测（P2）
+
+启动时加载 `monitor/models/yolo11n-pose.pt`（首次运行若文件不存在会自动下载），
+在推流的同时运行姿态检测，判定两类异常并通过 `/api/alert` 上报：
+
+- **A-1 跌倒**：先直立、随后横躺（躯干倾倒 / 人体框变宽变矮），且持续
+  `fall_confirm_seconds` 未起身；开始时就已经躺着不会触发。
+- **A-2 非睡眠时段长时间静止**：关键点位移持续低于阈值超过 `inactivity_minutes`，
+  睡眠时段（`sleep_start`–`sleep_end`）内不判定。
+
+画面静止时用帧差预筛跳过推理，并按 `POSE_HEARTBEAT_SECONDS` 定期补跑一次确认
+是否有人。相关参数在 `monitor/.env` 中配置：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `VISION_ENABLED` | `true` | 关闭后只推流、不检测 |
+| `POSE_MODEL_PATH` | `models/yolo11n-pose.pt` | 权重路径（相对 `monitor/`） |
+| `POSE_IMGSZ` | `640` | 推理输入尺寸，树莓派上可降到 416/320 |
+| `POSE_PERSON_CONF` | `0.35` | 人物检测置信度下限 |
+| `DETECT_FPS` | `5` | 检测循环频率 |
+| `POSE_HEARTBEAT_SECONDS` | `2` | 无运动时补跑姿态的周期 |
+
+不接 PC 端也可单独调参、录屏验证：
+
+```bash
+python monitor/vision_check.py                             # 本机摄像头，叠加关键点与状态
+python monitor/vision_check.py --source fall.mp4           # 播放录制视频（按原速）
+python monitor/vision_check.py --inactivity-seconds 60     # 临时降低静止阈值
+python monitor/vision_check.py --no-show --save checked.mp4
+```
+
+判定逻辑的单元测试（合成姿态数据，不需要摄像头）：
+
+```bash
+python -m unittest discover -s monitor/tests -v
+```
+
 ### PC 端
 
 用 IntelliJ IDEA 打开 `pcapp/pom.xml`，等待依赖下载完成后运行 `PcAppApplication`；
