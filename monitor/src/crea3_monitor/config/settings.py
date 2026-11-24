@@ -31,6 +31,11 @@ DEFAULTS: dict[str, str] = {
     "POSE_PERSON_CONF": "0.35",
     "DETECT_FPS": "5",
     "POSE_HEARTBEAT_SECONDS": "2",
+    "DOWN_MODEL_ENABLED": "true",
+    "DOWN_MODEL_PATH": "models/falldown_yolo11n.pt",
+    "DOWN_IMGSZ": "640",
+    "DOWN_CONFIDENCE": "0.5",
+    "DOWN_DETECT_INTERVAL_SECONDS": "2",
 }
 
 
@@ -77,6 +82,11 @@ class Settings:
     vision_person_conf: float
     detect_fps: float
     pose_heartbeat_seconds: float
+    down_model_enabled: bool
+    down_model_path: str
+    down_imgsz: int
+    down_confidence: float
+    down_detect_interval_seconds: float
 
 
 def _as_bool(value: str) -> bool:
@@ -93,6 +103,9 @@ def load_settings() -> Settings:
     model_path = Path(get("POSE_MODEL_PATH"))
     if not model_path.is_absolute():
         model_path = MONITOR_DIR / model_path
+    down_model_path = Path(get("DOWN_MODEL_PATH"))
+    if not down_model_path.is_absolute():
+        down_model_path = MONITOR_DIR / down_model_path
     return Settings(
         device_id=get("DEVICE_ID"),
         pc_base_url=get("PC_BASE_URL").rstrip("/"),
@@ -115,4 +128,9 @@ def load_settings() -> Settings:
         vision_person_conf=min(1.0, max(0.0, float(get("POSE_PERSON_CONF")))),
         detect_fps=min(30.0, max(0.5, float(get("DETECT_FPS")))),
         pose_heartbeat_seconds=max(0.5, float(get("POSE_HEARTBEAT_SECONDS"))),
+        down_model_enabled=_as_bool(get("DOWN_MODEL_ENABLED")),
+        down_model_path=str(down_model_path),
+        down_imgsz=min(1280, max(160, int(get("DOWN_IMGSZ")))),
+        down_confidence=min(1.0, max(0.0, float(get("DOWN_CONFIDENCE")))),
+        down_detect_interval_seconds=max(0.0, float(get("DOWN_DETECT_INTERVAL_SECONDS"))),
     )

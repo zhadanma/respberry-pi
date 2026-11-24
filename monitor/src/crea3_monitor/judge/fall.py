@@ -21,6 +21,7 @@ class FallJudge:
         absence_grace_seconds: float = 1.5,
         cooldown_seconds: float = 60.0,
         lying_aspect_without_angle: float = 1.4,
+        down_confirm_confidence: float = 0.5,
     ) -> None:
         self.transition_seconds = transition_seconds
         self.drop_ratio = drop_ratio
@@ -28,6 +29,7 @@ class FallJudge:
         self.absence_grace_seconds = absence_grace_seconds
         self.cooldown_seconds = cooldown_seconds
         self.lying_aspect_without_angle = lying_aspect_without_angle
+        self.down_confirm_confidence = down_confirm_confidence
         self._reset()
 
     def reset(self) -> None:
@@ -49,6 +51,7 @@ class FallJudge:
         now: float,
         confirm_seconds: float,
         confidence_threshold: float,
+        down_confidence: float | None = None,
     ) -> AlertEvent | None:
         if person is None:
             # 检测偶尔漏一帧不重置状态，避免倒地时被误打断
@@ -77,7 +80,7 @@ class FallJudge:
         if self._fall_started is None:
             if self._upright_at is None or now - self._upright_at > self.transition_seconds:
                 return None
-            if not self._lying_is_convincing(person) or not self._looks_like_a_drop(person, hip):
+            if not self._lying_is_convincing(person, down_confidence) or not self._looks_like_a_drop(person, hip):
                 return None
             self._fall_started = now
 
@@ -99,15 +102,18 @@ class FallJudge:
             message=f"检测到疑似跌倒：人体由直立转为横躺，持续 {seconds} 秒未起身",
         )
 
-    def _lying_is_convincing(self, person: PersonPose) -> bool:
+    def _lying_is_convincing(self, person: PersonPose, down_confidence: float | None = None) -> bool:
         """确认「横躺」不是坐着或张开手臂造成的假象。
 
         关键点可用时以躯干角度为准；髋部被遮挡（例如坐在桌前）导致角度
-        无法计算时，要求宽高比明显偏大且人体框高度相比站立时明显变矮。
+        无法计算时，优先采用跌倒检测模型的 down 证据，否则要求宽高比
+        明显偏大且人体框高度相比站立时明显变矮。
         """
         angle = torso_angle_deg(person)
         if angle is not None:
             return angle >= 70.0
+        if down_confidence is not None and down_confidence >= self.down_confirm_confidence:
+            return True
         if person.aspect < self.lying_aspect_without_angle:
             return False
         if self._baseline_height is not None and person.height > 0.75 * self._baseline_height:

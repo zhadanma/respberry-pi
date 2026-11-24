@@ -71,13 +71,29 @@ def draw_overlay(frame, result: VisionFrameResult | None, fps: float, threshold:
             if scores[index] >= 0.3:
                 cv2.circle(annotated, tuple(int(v) for v in keypoints[index]), 3, (60, 180, 240), -1)
 
+    if result is not None and result.down is not None:
+        x1, y1, x2, y2 = (int(v) for v in result.down.bbox)
+        cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 140, 255), 2)
+        cv2.putText(
+            annotated,
+            f"DOWN {result.down.confidence:.2f}",
+            (x1, max(16, y1 - 6)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (0, 140, 255),
+            2,
+            cv2.LINE_AA,
+        )
+
     lines = ["NO PERSON", "POSTURE: -", "STILL: -", "SLEEP: -", "MOTION: -"]
     alert = False
     if result is not None:
         alert = bool(result.events) or result.posture == "lying"
+        down_text = f"{result.down.confidence:.2f}" if result.down is not None else "-"
         lines = [
             f"PERSON: {'YES' if result.person is not None else 'NO'}",
             f"POSTURE: {result.posture}",
+            f"DOWN: {down_text}",
             f"STILL: {result.inactive_seconds:.0f}s / {threshold:.0f}s",
             f"SLEEP: {'YES' if result.sleeping else 'NO'}",
             f"MOTION: {result.motion:.3f}  POSE: {'RUN' if result.ran_pose else 'SKIP'}",

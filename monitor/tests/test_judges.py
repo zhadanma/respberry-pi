@@ -12,6 +12,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from crea3_monitor.config import RuntimeConfig  # noqa: E402
+from crea3_monitor.detect.down import DownDetection  # noqa: E402
 from crea3_monitor.detect.pose import PersonPose  # noqa: E402
 from crea3_monitor.judge.fall import FallJudge  # noqa: E402
 from crea3_monitor.judge.inactivity import InactivityJudge  # noqa: E402
@@ -155,6 +156,31 @@ class FallJudgeTest(unittest.TestCase):
         self.assertIsNone(judge.update(flat, 5.9, 5, 0.6))
         self.assertIsNotNone(judge.update(flat, 6.0, 5, 0.6))
 
+    def test_weak_lying_without_down_evidence_does_not_alert(self) -> None:
+        # 髋部关键点缺失、宽高比 1.22 达不到 1.4 的兜底条件
+        weak = make_person((100.0, 250.0, 380.0, 480.0), torso_conf=0.1)
+        judge = FallJudge()
+        judge.update(upright(), 0.0, 5, 0.6)
+        self.assertIsNone(judge.update(weak, 1.0, 5, 0.6))
+        self.assertIsNone(judge.update(weak, 6.0, 5, 0.6))
+
+    def test_down_evidence_confirms_weak_lying(self) -> None:
+        weak = make_person((100.0, 250.0, 380.0, 480.0), torso_conf=0.1)
+        judge = FallJudge()
+        judge.update(upright(), 0.0, 5, 0.6)
+        self.assertIsNone(judge.update(weak, 1.0, 5, 0.6, down_confidence=0.85))
+        self.assertIsNone(judge.update(weak, 5.9, 5, 0.6, down_confidence=0.85))
+        event = judge.update(weak, 6.0, 5, 0.6, down_confidence=0.85)
+        self.assertIsNotNone(event)
+        self.assertEqual(event.alert_type, "fall")
+
+    def test_weak_down_evidence_does_not_confirm(self) -> None:
+        weak = make_person((100.0, 250.0, 380.0, 480.0), torso_conf=0.1)
+        judge = FallJudge()
+        judge.update(upright(), 0.0, 5, 0.6)
+        for second in (1.0, 6.0, 12.0):
+            self.assertIsNone(judge.update(weak, second, 5, 0.6, down_confidence=0.2))
+
 
 class InactivityJudgeTest(unittest.TestCase):
     def test_alerts_after_threshold(self) -> None:
@@ -211,6 +237,21 @@ class FakeDetector:
         pass
 
 
+class FakeDownDetector:
+    """固定返回给定 down 检测结果，替代真实模型。"""
+
+    def __init__(self, detections: list[DownDetection]) -> None:
+        self.detections = detections
+        self.calls = 0
+
+    def detect(self, frame) -> list[DownDetection]:
+        self.calls += 1
+        return self.detections
+
+    def close(self) -> None:
+        pass
+
+
 class VisionPipelineTest(unittest.TestCase):
     def setUp(self) -> None:
         self.frame = np.zeros((480, 640, 3), dtype=np.uint8)
@@ -247,6 +288,39 @@ class VisionPipelineTest(unittest.TestCase):
             result = pipeline.process(self.frame, float(second), datetime(2026, 1, 1, 12, 0), self.config)
             events.extend(event.alert_type for event in result.events)
         self.assertEqual(events, ["inactivity"])
+
+    def test_down_detector_evidence_flows_through_pipeline(self) -> None:
+        weak = make_person((100.0, 250.0, 380.0, 480.0), torso_conf=0.1)
+        detector = FakeDetector([upright()] + [weak] * 10)
+        down = FakeDownDetector([DownDetection(bbox=(100.0, 250.0, 380.0, 480.0), confidence=0.9)])
+        pipeline = VisionPipeline(
+            detector=detector,
+            down_detector=down,
+            heartbeat_seconds=0.0,
+            down_interval_seconds=0.0,
+        )
+        events = []
+        for second in range(0, 8):
+            result = pipeline.process(self.frame, float(second), datetime(2026, 1, 1, 12, 0), self.config)
+            events.extend(event.alert_type for event in result.events)
+        self.assertEqual(events, ["fall"])
+        self.assertGreater(down.calls, 0)
+
+    def test_non_overlapping_down_detection_is_ignored(self) -> None:
+        weak = make_person((100.0, 250.0, 380.0, 480.0), torso_conf=0.1)
+        detector = FakeDetector([upright()] + [weak] * 10)
+        down = FakeDownDetector([DownDetection(bbox=(600.0, 50.0, 700.0, 150.0), confidence=0.9)])
+        pipeline = VisionPipeline(
+            detector=detector,
+            down_detector=down,
+            heartbeat_seconds=0.0,
+            down_interval_seconds=0.0,
+        )
+        events = []
+        for second in range(0, 8):
+            result = pipeline.process(self.frame, float(second), datetime(2026, 1, 1, 12, 0), self.config)
+            events.extend(event.alert_type for event in result.events)
+        self.assertEqual(events, [])
 
 
 class SleepWindowTest(unittest.TestCase):
