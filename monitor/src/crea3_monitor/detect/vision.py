@@ -33,14 +33,16 @@ class PersonPose:
 
     @property
     def head_y(self) -> float:
-        """头部关键点（鼻子）的 y 坐标，用于判断是否倒地。"""
-        # 关键点 0 = 鼻子
-        return float(self.keypoints[0][1])
+        """头部 y 坐标：取鼻子/双眼/双耳（关键点0~4）中置信度最高的点。
 
-    @property
-    def is_person_detected(self) -> bool:
-        """是否检测到人体。"""
-        return self.confidence > 0.5
+        单取鼻子在侧脸/低头时置信度常为0，导致坐标失真；
+        全部头部点都不可信时，退回人体框顶边 y 作为兜底。
+        """
+        head_kpts = self.keypoints[:5]  # 0鼻子 1左眼 2右眼 3左耳 4右耳
+        best = int(np.argmax(head_kpts[:, 2]))
+        if head_kpts[best][2] > 0.3:
+            return float(head_kpts[best][1])
+        return float(self.bbox[1])
 
 
 class VisionDetector:

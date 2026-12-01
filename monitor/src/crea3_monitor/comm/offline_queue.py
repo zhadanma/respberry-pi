@@ -11,6 +11,7 @@ import logging
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,7 +40,7 @@ class OfflineQueue:
         self._recover_stuck_items()
 
     def _init_db(self) -> None:
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS offline_queue (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,7 +61,7 @@ class OfflineQueue:
     def _recover_stuck_items(self) -> None:
         """启动时恢复：把上次崩溃时卡在 SENDING 的记录重置为 PENDING。"""
         now = time.time()
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             cur = conn.execute(
                 "UPDATE offline_queue SET status='PENDING', updated_at=? WHERE status='SENDING'",
                 (now,),
@@ -78,7 +79,7 @@ class OfflineQueue:
 
     def _enqueue(self, type_: str, endpoint: str, payload: dict) -> int:
         now = time.time()
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             cur = conn.execute(
                 """INSERT INTO offline_queue
                    (type, endpoint, payload, status, retry_count, next_retry_at, created_at, updated_at)
@@ -96,7 +97,7 @@ class OfflineQueue:
         alert 优先，然后按 next_retry_at 升序。
         """
         now = time.time()
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 """SELECT * FROM offline_queue
@@ -109,7 +110,7 @@ class OfflineQueue:
 
     def mark_sending(self, item_id: int) -> None:
         now = time.time()
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 "UPDATE offline_queue SET status='SENDING', updated_at=? WHERE id=?",
                 (now, item_id),
@@ -117,7 +118,7 @@ class OfflineQueue:
 
     def mark_sent(self, item_id: int) -> None:
         now = time.time()
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 "UPDATE offline_queue SET status='SENT', updated_at=? WHERE id=?",
                 (now, item_id),
@@ -126,7 +127,7 @@ class OfflineQueue:
     def mark_failed_after_retry(self, item_id: int, max_retries: int = 10) -> None:
         """发送失败：retry_count+1，计算下次重试时间。超过最大重试置 FAILED。"""
         now = time.time()
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             row = conn.execute(
                 "SELECT retry_count FROM offline_queue WHERE id=?", (item_id,),
             ).fetchone()
@@ -160,7 +161,7 @@ class OfflineQueue:
     def cleanup_old(self, days: int = 7) -> int:
         """清理 7 天前已 SENT 的记录。返回删除条数。"""
         cutoff = time.time() - days * 86400
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             cur = conn.execute(
                 "DELETE FROM offline_queue WHERE status='SENT' AND created_at < ?",
                 (cutoff,),
@@ -169,7 +170,7 @@ class OfflineQueue:
 
     def stats(self) -> dict:
         """返回队列统计信息。"""
-        with self._lock, sqlite3.connect(self.db_path) as conn:
+        with self._lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
             row = conn.execute(
                 """SELECT
                     COUNT(*) as total,
@@ -188,7 +189,7 @@ class OfflineQueue:
     # === 辅助 ===
 
     def _count_pending(self) -> int:
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             row = conn.execute(
                 "SELECT COUNT(*) FROM offline_queue WHERE status='PENDING'"
             ).fetchone()

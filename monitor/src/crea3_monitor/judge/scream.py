@@ -43,9 +43,9 @@ class ScreamDetector:
         self.min_rms = min_rms
         self.state = ScreamState()
 
-    def update(self, features: AudioFeatures) -> bool:
-        """每块音频更新一次，返回是否触发呼救警报。"""
-        now = time.monotonic()
+    def update(self, features: AudioFeatures, timestamp: float | None = None) -> bool:
+        """每块音频更新一次，返回是否触发呼救警报。timestamp 供测试注入。"""
+        now = timestamp if timestamp is not None else time.monotonic()
 
         # 呼救特征：能量够大 + 高频
         is_scream = (

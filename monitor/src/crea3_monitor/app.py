@@ -32,6 +32,7 @@ from .judge.fall import FallDetector
 from .judge.inactivity import InactivityDetector
 from .judge.scream import ScreamDetector
 from .judge.noise import NoiseDetector
+from .judge.mode import DetectionMode
 from .mail.notifier import MailNotifier, MailConfig
 from .stream.stream_server import StreamService
 
@@ -85,6 +86,9 @@ class MonitorApp:
         self.audio_detector = AudioDetector(sample_rate=settings.audio_sample_rate)
         self.scream_detector = ScreamDetector()
         self.noise_detector = NoiseDetector()
+
+        # 视觉/音频模式切换：人在画面走视觉，离开10秒才启用音频判定
+        self.mode = DetectionMode()
 
         # 邮件通知
         mail_config = MailConfig(
@@ -172,6 +176,10 @@ class MonitorApp:
                 persons = self.vision.detect(frame)
                 last_persons_count = len(persons)
 
+                # 更新模式：有人在画面 → 视觉模式，音频判定挂起
+                if persons:
+                    self.mode.person_seen()
+
                 cfg = self.config.snapshot()
 
                 # 更新判定器参数
@@ -231,10 +239,14 @@ class MonitorApp:
             # 1. 音频推流（WS）
             self.stream.audio_hub.publish(block)
 
-            # 2. 提取特征
+            # 2. 提取特征（始终执行，保持背景能量EMA持续适应环境）
             features = self.audio_detector.extract(block)
 
-            # 3. 呼救声判定
+            # 3. 模式切换：人在画面内时不做音频判定，避免双通道误报
+            if not self.mode.audio_enabled():
+                continue
+
+            # 4. 呼救声判定
             if self.scream_detector.update(features):
                 self._trigger_alert(
                     alert_type="cry",
@@ -242,7 +254,7 @@ class MonitorApp:
                     message="检测到呼救/尖叫声",
                 )
 
-            # 4. 异常声响判定
+            # 5. 异常声响判定
             if self.noise_detector.update(features):
                 self._trigger_alert(
                     alert_type="abnormal_sound",
@@ -276,13 +288,33 @@ class MonitorApp:
 
     def _report_loop(self) -> None:
         last_sent = 0.0
+        last_email = 0.0
         while not self._stop.is_set():
-            interval = self.config.snapshot().report_interval_seconds
+            cfg = self.config.snapshot()
             now = time.monotonic()
-            if now - last_sent >= interval:
+
+            # HTTP 状态上报（周期由PC配置下发）
+            if now - last_sent >= cfg.report_interval_seconds:
                 if self.client.send_report("normal", "系统运行正常"):
-                    logger.info("状态报告已上报（周期%ds）", interval)
+                    logger.info("状态报告已上报（周期%ds）", cfg.report_interval_seconds)
                 last_sent = now
+
+            # 定期状态报告邮件（监控端直发，周期来自本地配置）
+            if now - last_email >= self.settings.report_email_seconds:
+                stats = self.offline_queue.stats()
+                self.notifier.send_periodic_report(
+                    device_id=self.settings.device_id,
+                    status="normal",
+                    message="系统运行正常",
+                    stats={
+                        "检测模式": self.mode.mode,
+                        "配置版本": cfg.version,
+                        "离线队列待补传": stats["pending"],
+                        "离线队列已失败": stats["failed"],
+                    },
+                )
+                last_email = now
+
             self._stop.wait(0.5)
 
     # === 配置轮询线程 ===

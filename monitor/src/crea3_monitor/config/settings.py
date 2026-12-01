@@ -42,6 +42,7 @@ DEFAULTS: dict[str, str] = {
     "SENDER_EMAIL": "",
     "SENDER_PASSWORD": "",
     "RECEIVER_EMAILS": "",
+    "REPORT_EMAIL_SECONDS": "3600",  # 定期状态报告邮件周期（秒），最低300防轰炸
 
     # 离线队列
     "OFFLINE_QUEUE_DB": "offline_queue.db",
@@ -102,6 +103,7 @@ class Settings:
     sender_email: str
     sender_password: str
     receiver_emails: list[str]
+    report_email_seconds: float
 
     # 离线队列
     offline_queue_db: str
@@ -152,6 +154,7 @@ def load_settings() -> Settings:
         sender_email=get("SENDER_EMAIL"),
         sender_password=get("SENDER_PASSWORD"),
         receiver_emails=receivers,
+        report_email_seconds=max(300.0, float(get("REPORT_EMAIL_SECONDS"))),
 
         # 离线队列
         offline_queue_db=get("OFFLINE_QUEUE_DB"),

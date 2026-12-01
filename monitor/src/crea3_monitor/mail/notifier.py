@@ -108,6 +108,60 @@ class MailNotifier:
         except Exception as exc:
             logger.error("邮件发送失败：%s", exc)
 
+    def send_periodic_report(
+        self,
+        device_id: str,
+        status: str,
+        message: str,
+        stats: dict | None = None,
+    ) -> None:
+        """异步发送定期状态报告邮件（Proposal：警报+定期报告均由监控端发出）。"""
+        if not self._enabled:
+            return
+        self._executor.submit(self._send_report_sync, device_id, status, message, stats or {})
+
+    def _send_report_sync(
+        self,
+        device_id: str,
+        status: str,
+        message: str,
+        stats: dict,
+    ) -> None:
+        """定期报告实际发送逻辑，在后台线程执行。"""
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        stats_lines = "\n".join(f"        {k}：{v}" for k, v in stats.items())
+        stats_block = f"\n        运行统计：\n{stats_lines}\n" if stats_lines else ""
+
+        subject = f"【监护状态报告】{device_id} - {status}"
+        body = f"""
+        定期状态报告：
+
+        设备 ID：{device_id}
+        运行状态：{status}
+        报告时间：{now_str}
+        状态说明：{message}
+{stats_block}
+        本邮件为系统定期发送，无需回复。
+        """
+
+        msg = MIMEMultipart()
+        msg["Subject"] = subject
+        msg["From"] = self.config.sender_email
+        msg["To"] = ", ".join(self.config.receiver_emails)
+        msg.attach(MIMEText(body, "plain", "utf-8"))
+
+        try:
+            with smtplib.SMTP_SSL(self.config.smtp_host, self.config.smtp_port) as server:
+                server.login(self.config.sender_email, self.config.sender_password)
+                server.sendmail(
+                    self.config.sender_email,
+                    self.config.receiver_emails,
+                    msg.as_string(),
+                )
+            logger.info("定期状态报告邮件已发送")
+        except Exception as exc:
+            logger.error("定期报告邮件发送失败：%s", exc)
+
     def shutdown(self) -> None:
         """程序退出时调用，等待线程池结束。"""
         self._executor.shutdown(wait=False)

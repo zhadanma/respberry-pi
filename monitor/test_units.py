@@ -194,20 +194,21 @@ def test_scream_detector():
     det = ScreamDetector(scream_confirm_seconds=1)
     sample_rate = 16000
 
-    # 模拟持续高频尖叫 3 秒（每块0.5秒）
+    # 模拟持续高频尖叫 3 秒（每块0.5秒，注入合成时间戳）
     print("  模拟持续高频尖叫（3秒）...")
     triggered = False
+    base_time = time.monotonic()
     for i in range(6):  # 6块 × 0.5秒 = 3秒
         t = np.linspace(0, 0.5, sample_rate // 2, endpoint=False)
         block = 0.3 * np.sin(2 * np.pi * 3000 * t).astype(np.float32)
         features = AudioDetector(sample_rate=sample_rate).extract(block)
-        if det.update(features):
+        if det.update(features, timestamp=base_time + i * 0.5):
             triggered = True
             print(f"    第{i+1}块触发警报！")
             break
-        time.sleep(0.05)  # 模拟时间流逝
 
     print(f"  呼救触发结果：{triggered}")
+    assert triggered, "持续3秒高频尖叫应触发呼救警报"
     print("  ✅ 呼救声判定测试通过\n")
 
 

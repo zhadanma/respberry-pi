@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime
 
 import requests
@@ -30,6 +31,8 @@ class PcClient:
         self.offline_queue = offline_queue
         self._session = requests.Session()
         self._session.headers.update({"X-Auth-Token": token})
+        # Session 非线程安全：主线程/音频线程/上报线程/配置线程共用，需加锁
+        self._session_lock = threading.Lock()
         self._timeout = timeout
         self._config_failures = 0
 
@@ -55,7 +58,8 @@ class PcClient:
     def fetch_config(self) -> dict | None:
         url = f"{self.base_url}/api/config"
         try:
-            response = self._session.get(url, timeout=self._timeout)
+            with self._session_lock:
+                response = self._session.get(url, timeout=self._timeout)
         except requests.RequestException as exc:
             self._log_config_failure(f"拉取配置失败：{exc}")
             return None
@@ -78,7 +82,8 @@ class PcClient:
         """POST 请求，失败时自动入队离线队列。"""
         url = f"{self.base_url}{path}"
         try:
-            response = self._session.post(url, json=payload, timeout=self._timeout)
+            with self._session_lock:
+                response = self._session.post(url, json=payload, timeout=self._timeout)
         except requests.RequestException as exc:
             logger.warning("上报 %s 网络失败：%s", path, exc)
             self._enqueue_if_needed(path, payload, is_report)
@@ -103,7 +108,8 @@ class PcClient:
                 self._enqueue_if_needed(path, payload, is_report)
                 return False
         except ValueError:
-            logger.warning("上报 %s 响应不是合法 JSON", path)
+            logger.warning("上报 %s 响应不是合法 JSON，入队待补传", path)
+            self._enqueue_if_needed(path, payload, is_report)
             return False
 
     def _enqueue_if_needed(self, path: str, payload: dict, is_report: bool) -> None:

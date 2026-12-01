@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import logging
+import queue
 import threading
 from typing import Iterator
 
@@ -75,7 +76,7 @@ class AudioHub:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._subscribers: list[threading.Queue] = []
+        self._subscribers: list[queue.Queue] = []
         self._closed = False
 
     def publish(self, block: np.ndarray) -> None:
@@ -86,26 +87,26 @@ class AudioHub:
             for q in self._subscribers:
                 try:
                     q.put_nowait(data)
-                except threading.Queue.Full:
+                except queue.Full:
                     # 客户端跟不上，丢最旧的一块
                     try:
                         q.get_nowait()
-                    except threading.Queue.Empty:
+                    except queue.Empty:
                         pass
                     try:
                         q.put_nowait(data)
-                    except threading.Queue.Full:
+                    except queue.Full:
                         dead.append(q)
             for q in dead:
                 self._subscribers.remove(q)
 
-    def subscribe(self) -> threading.Queue:
+    def subscribe(self) -> queue.Queue:
         with self._lock:
-            q: threading.Queue = threading.Queue(maxsize=32)
+            q: queue.Queue = queue.Queue(maxsize=32)
             self._subscribers.append(q)
             return q
 
-    def unsubscribe(self, q: threading.Queue) -> None:
+    def unsubscribe(self, q: queue.Queue) -> None:
         with self._lock:
             if q in self._subscribers:
                 self._subscribers.remove(q)
@@ -193,9 +194,10 @@ def start_audio_ws_server(
         try:
             while True:
                 try:
-                    data = q.get(timeout=5.0)
+                    # 阻塞的 queue.get 放到线程池执行，避免卡住事件循环
+                    data = await asyncio.to_thread(q.get, True, 5.0)
                     await websocket.send(data)
-                except threading.Queue.Empty:
+                except queue.Empty:
                     # 5秒没数据，发个ping保活
                     await websocket.ping()
         except websockets.exceptions.ConnectionClosed:
@@ -209,8 +211,19 @@ def start_audio_ws_server(
             await asyncio.Future()  # 永久运行
 
     loop = asyncio.new_event_loop()
+
+    def _run_loop() -> None:
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(run_server())
+        except RuntimeError:
+            # shutdown 时 loop.stop() 会让 run_until_complete 抛 RuntimeError，属正常退出
+            pass
+        finally:
+            loop.close()
+
     thread = threading.Thread(
-        target=lambda: asyncio.run(run_server()),
+        target=_run_loop,
         name="audio-ws-server",
         daemon=True,
     )

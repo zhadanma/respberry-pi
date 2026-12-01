@@ -22,6 +22,7 @@ DEFAULT_RATIO_NORMAL = 2.0         # 超过此值画红框
 DEFAULT_HEAD_Y_TOLERANCE = 20.0    # 头部 Y 坐标容差（像素）
 DEFAULT_CONFIRM_SECONDS = 5        # 持续多久确认跌倒
 DEFAULT_CONFIDENCE_THRESHOLD = 0.6 # 置信度阈值
+DEFAULT_COOLDOWN_SECONDS = 60      # 确认跌倒后的警报冷却，防止持续倒地时反复报警
 
 
 @dataclass
@@ -30,6 +31,7 @@ class FallState:
     fall_start_time: float = 0.0
     last_head_y: float = 0.0
     fall_confidence: float = 0.0
+    last_alert_time: float = 0.0
 
 
 class FallDetector:
@@ -39,11 +41,13 @@ class FallDetector:
         fall_confidence_threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
         ratio_threshold: float = DEFAULT_RATIO_THRESHOLD,
         head_y_tolerance: float = DEFAULT_HEAD_Y_TOLERANCE,
+        cooldown_seconds: int = DEFAULT_COOLDOWN_SECONDS,
     ) -> None:
         self.fall_confirm_seconds = fall_confirm_seconds
         self.fall_confidence_threshold = fall_confidence_threshold
         self.ratio_threshold = ratio_threshold
         self.head_y_tolerance = head_y_tolerance
+        self.cooldown_seconds = cooldown_seconds
         self.state = FallState()
 
     def update(self, persons: list[PersonPose], timestamp: float | None = None) -> bool:
@@ -71,10 +75,15 @@ class FallDetector:
             self.state.fall_confidence = confidence
 
             if now - self.state.fall_start_time >= self.fall_confirm_seconds:
+                # 冷却期内不重复报警（人持续倒地时避免警报/邮件轰炸）
+                if self.state.last_alert_time > 0 and now - self.state.last_alert_time < self.cooldown_seconds:
+                    self.state.last_head_y = head_y
+                    return False
                 logger.warning(
                     "确认跌倒！持续 %.1f 秒，置信度 %.2f",
                     now - self.state.fall_start_time, confidence,
                 )
+                self.state.last_alert_time = now
                 self.state.is_falling = False
                 return True
         else:

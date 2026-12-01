@@ -8,5 +8,6 @@ from .fall import FallDetector
 from .inactivity import InactivityDetector
 from .scream import ScreamDetector
 from .noise import NoiseDetector
+from .mode import DetectionMode
 
-__all__ = ["FallDetector", "InactivityDetector", "ScreamDetector", "NoiseDetector"]
+__all__ = ["FallDetector", "InactivityDetector", "ScreamDetector", "NoiseDetector", "DetectionMode"]
