@@ -23,8 +23,22 @@ DEFAULTS: dict[str, str] = {
     "MONITOR_PORT": "8000",
     "CONFIG_POLL_SECONDS": "10",
     "HTTP_TIMEOUT_SECONDS": "5",
+    "OFFLINE_BUFFER_ENABLED": "true",
+    "OFFLINE_BUFFER_PATH": "buffer_queue.sqlite3",
+    "OFFLINE_BUFFER_MAX_ROWS": "10000",
+    "OFFLINE_BUFFER_FLUSH_SECONDS": "5",
     "AUDIO_SAMPLE_RATE": "16000",
     "AUDIO_DEVICE": "",
+    "AUDIO_ENABLED": "false",
+    "YAMNET_MODEL_PATH": "models/yamnet/yamnet.tflite",
+    "YAMNET_CLASS_MAP_PATH": "models/yamnet/yamnet_class_map.csv",
+    "AUDIO_BLOCK_SECONDS": "0.5",
+    "AUDIO_HOP_SECONDS": "0.5",
+    "AUDIO_CRY_THRESHOLD": "0.4",
+    "AUDIO_SOUND_THRESHOLD": "0.4",
+    "AUDIO_CRY_CONFIRM_WINDOWS": "2",
+    "AUDIO_SOUND_CONFIRM_WINDOWS": "1",
+    "AUDIO_COOLDOWN_SECONDS": "30",
     "VISION_ENABLED": "true",
     "POSE_MODEL_PATH": "models/yolo11n-pose.pt",
     "POSE_IMGSZ": "640",
@@ -36,6 +50,16 @@ DEFAULTS: dict[str, str] = {
     "DOWN_IMGSZ": "640",
     "DOWN_CONFIDENCE": "0.5",
     "DOWN_DETECT_INTERVAL_SECONDS": "2",
+    "MAIL_ENABLED": "false",
+    "SMTP_HOST": "",
+    "SMTP_PORT": "465",
+    "SMTP_USER": "",
+    "SMTP_AUTH_CODE": "",
+    "SMTP_SECURITY": "ssl",
+    "SMTP_FROM": "",
+    "MAIL_TO": "",
+    "MAIL_REPORT_ENABLED": "true",
+    "MAIL_TIMEOUT_SECONDS": "10",
 }
 
 
@@ -74,8 +98,22 @@ class Settings:
     monitor_port: int
     config_poll_seconds: float
     http_timeout_seconds: float
+    offline_buffer_enabled: bool
+    offline_buffer_path: str
+    offline_buffer_max_rows: int
+    offline_buffer_flush_seconds: float
     audio_sample_rate: int
     audio_device: int | None
+    audio_enabled: bool
+    yamnet_model_path: str
+    yamnet_class_map_path: str
+    audio_block_seconds: float
+    audio_hop_seconds: float
+    audio_cry_threshold: float
+    audio_sound_threshold: float
+    audio_cry_confirm_windows: int
+    audio_sound_confirm_windows: int
+    audio_cooldown_seconds: float
     vision_enabled: bool
     vision_model_path: str
     vision_imgsz: int
@@ -87,10 +125,25 @@ class Settings:
     down_imgsz: int
     down_confidence: float
     down_detect_interval_seconds: float
+    mail_enabled: bool
+    smtp_host: str
+    smtp_port: int
+    smtp_user: str
+    smtp_auth_code: str
+    smtp_security: str
+    smtp_from: str
+    mail_to: tuple[str, ...]
+    mail_report_enabled: bool
+    mail_timeout_seconds: float
 
 
 def _as_bool(value: str) -> bool:
     return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _parse_recipients(value: str) -> tuple[str, ...]:
+    normalized = value.replace(";", ",")
+    return tuple(part.strip() for part in normalized.split(",") if part.strip())
 
 
 def load_settings() -> Settings:
@@ -106,6 +159,18 @@ def load_settings() -> Settings:
     down_model_path = Path(get("DOWN_MODEL_PATH"))
     if not down_model_path.is_absolute():
         down_model_path = MONITOR_DIR / down_model_path
+    yamnet_model_path = Path(get("YAMNET_MODEL_PATH"))
+    if not yamnet_model_path.is_absolute():
+        yamnet_model_path = MONITOR_DIR / yamnet_model_path
+    yamnet_class_map_path = Path(get("YAMNET_CLASS_MAP_PATH"))
+    if not yamnet_class_map_path.is_absolute():
+        yamnet_class_map_path = MONITOR_DIR / yamnet_class_map_path
+    offline_buffer_path = Path(get("OFFLINE_BUFFER_PATH"))
+    if not offline_buffer_path.is_absolute():
+        offline_buffer_path = MONITOR_DIR / offline_buffer_path
+    smtp_security = get("SMTP_SECURITY").lower() or "ssl"
+    if smtp_security not in ("ssl", "starttls", "none"):
+        smtp_security = "ssl"
     return Settings(
         device_id=get("DEVICE_ID"),
         pc_base_url=get("PC_BASE_URL").rstrip("/"),
@@ -120,8 +185,22 @@ def load_settings() -> Settings:
         monitor_port=int(get("MONITOR_PORT")),
         config_poll_seconds=max(1.0, float(get("CONFIG_POLL_SECONDS"))),
         http_timeout_seconds=max(1.0, float(get("HTTP_TIMEOUT_SECONDS"))),
+        offline_buffer_enabled=_as_bool(get("OFFLINE_BUFFER_ENABLED")),
+        offline_buffer_path=str(offline_buffer_path),
+        offline_buffer_max_rows=max(100, int(get("OFFLINE_BUFFER_MAX_ROWS"))),
+        offline_buffer_flush_seconds=max(1.0, float(get("OFFLINE_BUFFER_FLUSH_SECONDS"))),
         audio_sample_rate=int(get("AUDIO_SAMPLE_RATE")),
         audio_device=int(device) if device else None,
+        audio_enabled=_as_bool(get("AUDIO_ENABLED")),
+        yamnet_model_path=str(yamnet_model_path),
+        yamnet_class_map_path=str(yamnet_class_map_path),
+        audio_block_seconds=min(2.0, max(0.1, float(get("AUDIO_BLOCK_SECONDS")))),
+        audio_hop_seconds=min(5.0, max(0.1, float(get("AUDIO_HOP_SECONDS")))),
+        audio_cry_threshold=min(1.0, max(0.0, float(get("AUDIO_CRY_THRESHOLD")))),
+        audio_sound_threshold=min(1.0, max(0.0, float(get("AUDIO_SOUND_THRESHOLD")))),
+        audio_cry_confirm_windows=max(1, int(get("AUDIO_CRY_CONFIRM_WINDOWS"))),
+        audio_sound_confirm_windows=max(1, int(get("AUDIO_SOUND_CONFIRM_WINDOWS"))),
+        audio_cooldown_seconds=max(0.0, float(get("AUDIO_COOLDOWN_SECONDS"))),
         vision_enabled=_as_bool(get("VISION_ENABLED")),
         vision_model_path=str(model_path),
         vision_imgsz=min(1280, max(160, int(get("POSE_IMGSZ")))),
@@ -133,4 +212,14 @@ def load_settings() -> Settings:
         down_imgsz=min(1280, max(160, int(get("DOWN_IMGSZ")))),
         down_confidence=min(1.0, max(0.0, float(get("DOWN_CONFIDENCE")))),
         down_detect_interval_seconds=max(0.0, float(get("DOWN_DETECT_INTERVAL_SECONDS"))),
+        mail_enabled=_as_bool(get("MAIL_ENABLED")),
+        smtp_host=get("SMTP_HOST"),
+        smtp_port=int(get("SMTP_PORT")),
+        smtp_user=get("SMTP_USER"),
+        smtp_auth_code=get("SMTP_AUTH_CODE"),
+        smtp_security=smtp_security,
+        smtp_from=get("SMTP_FROM") or get("SMTP_USER"),
+        mail_to=_parse_recipients(get("MAIL_TO")),
+        mail_report_enabled=_as_bool(get("MAIL_REPORT_ENABLED")),
+        mail_timeout_seconds=max(1.0, float(get("MAIL_TIMEOUT_SECONDS"))),
     )

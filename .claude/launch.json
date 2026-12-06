@@ -8,6 +8,11 @@
       "port": 8080
     },
     {
+      "name": "pcapp-running",
+      "url": "http://localhost:8080",
+      "port": 8080
+    },
+    {
       "name": "tensorboard",
       "runtimeExecutable": "D:/APP/.Anaconda/envs/crea3/Scripts/tensorboard.exe",
       "runtimeArgs": ["--logdir", "C:/Users/wzr18/Desktop/crea3/training/runs", "--port", "6006", "--host", "127.0.0.1", "--reload_interval", "5"],

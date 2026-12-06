@@ -24,5 +24,6 @@ def create_camera(settings: Settings) -> CameraSource:
 def create_microphone(settings: Settings) -> MicrophoneSource:
     return SoundDeviceMicrophone(
         sample_rate=settings.audio_sample_rate,
+        block_seconds=settings.audio_block_seconds,
         device=settings.audio_device,
     )

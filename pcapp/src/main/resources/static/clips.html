@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>自适应多模态检测系统 · 事件片段</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+    <div class="brand">
+        <span class="mark"></span>
+        <div>
+            <strong>自适应多模态检测系统</strong>
+            <small>PC 端控制台</small>
+        </div>
+    </div>
+    <nav>
+        <a href="/">总览</a>
+        <a href="/clips.html" class="active">事件片段</a>
+        <a href="/settings.html">参数设置</a>
+    </nav>
+</header>
+
+<main>
+    <section class="panel">
+        <div class="panel-head">
+            <h2>事件片段</h2>
+            <span class="hint">告警自动保存 · 前录 + 后录</span>
+        </div>
+        <div class="table-wrap">
+            <table class="clip-table">
+                <thead>
+                <tr>
+                    <th>#</th>
+                    <th>类型</th>
+                    <th>开始时间</th>
+                    <th>帧数</th>
+                    <th>FPS</th>
+                    <th>操作</th>
+                </tr>
+                </thead>
+                <tbody id="clip-body">
+                <tr><td colspan="6" class="empty">暂无片段</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-head">
+            <h2>片段回放</h2>
+            <span class="hint" id="clip-title">从上方列表选择片段</span>
+        </div>
+        <div class="clip-player">
+            <img id="clip-frame" alt="片段画面">
+            <div class="clip-controls">
+                <button id="clip-play" type="button" disabled>播放</button>
+                <input id="clip-seek" type="range" min="0" max="0" value="0" disabled>
+                <span id="clip-time" class="hint">0 / 0</span>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script src="/clips.js"></script>
+</body>
+</html>

@@ -414,3 +414,44 @@ button:disabled {
 .toast.error {
     color: var(--danger);
 }
+
+/* 事件片段回放 */
+.clip-player {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.clip-player img {
+    width: 100%;
+    max-height: 520px;
+    object-fit: contain;
+    background: #0f172a;
+    border-radius: 10px;
+    display: block;
+}
+
+.clip-controls {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.clip-controls input[type="range"] {
+    flex: 1;
+    padding: 0;
+}
+
+.clip-controls button {
+    padding: 8px 18px;
+}
+
+.clip-table td:last-child {
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.clip-table .clip-button {
+    padding: 6px 14px;
+    font-size: 12px;
+}
